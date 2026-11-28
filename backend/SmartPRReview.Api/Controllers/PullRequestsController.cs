@@ -20,8 +20,8 @@ public sealed class PullRequestsController(IGitHubPullRequestClient client) : Co
     {
         try
         {
-            return Ok(await client.ListAsync(
-                request.Location, request.State, cancellationToken, request.GitHubToken));
+            var pulls = await client.ListAsync(request.Location, request.MergedOnly ? "closed" : request.State, cancellationToken, request.GitHubToken);
+            return Ok(request.MergedOnly ? pulls.Where(p => p.MergedAt is not null).ToArray() : pulls);
         }
         catch (ArgumentException exception)
         {

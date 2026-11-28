@@ -18,10 +18,11 @@ public sealed class PipelineTests
         var result = await Pipeline(client, new Runner("Passed")).RunAsync(NewReview(), Selection(), null, null, default);
         Assert.Equal(ReviewStatus.Failed, result.Status);
         Assert.Equal("NeedsHumanReview", result.Ai!.Recommendation);
-        var usage = Assert.Single(result.Ai.Usage);
+        Assert.Equal(2, result.Ai.Usage.Count);
+        var usage = result.Ai.Usage[0];
         Assert.Equal(75, usage.InputTokens);
         Assert.Equal(1000, usage.OutputTokens);
-        Assert.Equal(1, client.Calls);
+        Assert.Equal(2, client.Calls);
     }
     private sealed class IncompleteClient : IAiModelClient
     {
@@ -38,7 +39,7 @@ public sealed class PipelineTests
 
     public static ReviewContext Context()
     {
-        var snapshot = new PullRequestSnapshot(32, "Fix", "Description", "open", false, "user", "https://github.com/o/r/pull/32", "main", "branch",
+        var snapshot = new PullRequestSnapshot(32, "Fix", "Description", "closed", true, "user", "https://github.com/o/r/pull/32", "main", "branch",
             new string('a', 40), new string('b', 40), 1, 1, 1, 1, [new("a.cs", "modified", 1, 1, 2, null, "@@ -1 +1 @@\n-old\n+new")])
         { BaseRepository = "o/r", HeadRepository = "o/r" };
         var c = new ReviewContext(snapshot); c.Sources.Add(new("a.cs", "head", "new\nsecond line")); return c;
@@ -77,7 +78,7 @@ public sealed class PipelineTests
     [Fact]
     public async Task BudgetExhaustionRetainsClassificationButFailsReview()
     {
-        var result = await Pipeline(new ScriptedClient(), new Runner("Passed"), new() { MaxCalls = 1 }).RunAsync(NewReview(), Selection(), null, null, default);
+        var result = await Pipeline(new ScriptedClient { Tools = true }, new Runner("Passed"), new() { MaxCalls = 1 }).RunAsync(NewReview(), Selection(), null, null, default);
         Assert.Equal(ReviewStatus.Failed, result.Status);
         Assert.NotNull(result.Ai!.Classification);
         Assert.Equal("NeedsHumanReview", result.Ai.Recommendation);

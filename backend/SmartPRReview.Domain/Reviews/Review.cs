@@ -12,6 +12,7 @@ public sealed record Review(
     string? Error)
 {
     public AiReview? Ai { get; init; }
+    public ReviewCheckpoint? Checkpoint { get; init; }
     public static Review Create(Guid id, RepositoryReference repository, DateTimeOffset now) =>
         new(id, repository, ReviewStatus.Processing, now, now, null, null, [], null);
 

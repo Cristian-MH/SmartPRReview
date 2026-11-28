@@ -7,6 +7,7 @@ using SmartPRReview.Infrastructure.GitHub;
 using SmartPRReview.Application.AI;
 using SmartPRReview.Infrastructure.AI;
 using SmartPRReview.Infrastructure.Execution;
+using SmartPRReview.Infrastructure.Persistence;
 
 namespace SmartPRReview.Infrastructure;
 
@@ -19,7 +20,12 @@ public static class DependencyInjection
         services.AddMemoryCache();
         services.Configure<ReviewCacheOptions>(
             configuration.GetSection(ReviewCacheOptions.SectionName));
-        services.AddSingleton<IReviewStore, InMemoryReviewStore>();
+        var connectionString = configuration.GetConnectionString("SmartPRResult");
+        if (string.IsNullOrWhiteSpace(connectionString))
+            services.AddSingleton<IReviewStore, InMemoryReviewStore>();
+        else
+            services.AddSingleton<IReviewStore>(new SqlReviewStore(connectionString));
+        services.AddTransient(_ => new GitHubPersistenceHandler(string.IsNullOrWhiteSpace(connectionString) ? null : connectionString));
         services.Configure<GitHubOptions>(configuration.GetSection(GitHubOptions.SectionName));
         services.AddHttpClient("GitHub", (provider, client) =>
         {
@@ -28,6 +34,7 @@ public static class DependencyInjection
                 .Value;
 
             client.BaseAddress = new Uri(options.ApiBaseUrl);
+            client.Timeout = Timeout.InfiniteTimeSpan; // Rate-limit cooldown is cancellable and may exceed 100 seconds.
             client.DefaultRequestHeaders.Accept.Add(
                 new System.Net.Http.Headers.MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
             client.DefaultRequestHeaders.UserAgent.ParseAdd(options.UserAgent);
@@ -38,7 +45,7 @@ public static class DependencyInjection
                 client.DefaultRequestHeaders.Authorization =
                     new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", options.Token);
             }
-        });
+        }).AddHttpMessageHandler<GitHubPersistenceHandler>();
         services.AddSingleton<IGitHubPullRequestClient>(p => new GitHubPullRequestClient(p.GetRequiredService<IHttpClientFactory>().CreateClient("GitHub")));
         services.AddSingleton<IPullRequestContextProvider>(p => new GitHubContextProvider(p.GetRequiredService<IHttpClientFactory>().CreateClient("GitHub"), p.GetRequiredService<IGitHubPullRequestClient>()));
         services.AddScoped<AiRequestCredentials>();

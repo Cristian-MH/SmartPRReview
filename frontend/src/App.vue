@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import AiReviewResults from './components/AiReviewResults.vue';
+import MergeAudit from './components/MergeAudit.vue';
 import {
   streamReview,
   getAiCatalog,
@@ -8,9 +9,11 @@ import {
   type ReviewEvent,
   listPullRequests,
   safeGitHubUrl,
+  loadFullPatch,
   type PullRequestState,
   type PullRequestSummary,
   type Review,
+  type ChangedFile,
 } from "./api";
 
 const location = ref("https://github.com/UCR-Labs/Coope-Web");
@@ -26,6 +29,14 @@ const loading = ref(false);
 const reviewing = ref(false);
 const error = ref("");
 const reviewError = ref("");
+const loadingPatches = ref(new Set<string>());
+async function expandPatch(file: ChangedFile) {
+  if (!review.value || loadingPatches.value.has(file.path)) return;
+  loadingPatches.value.add(file.path);
+  try { await loadFullPatch(review.value.id, file, reviewController?.signal ?? new AbortController().signal); }
+  catch (error) { reviewError.value = error instanceof Error ? error.message : 'No se pudo recuperar el parche guardado.'; }
+  finally { loadingPatches.value.delete(file.path); }
+}
 const catalog = ref<AiCatalog>({ defaultProvider: 'OpenAI', providers: [] });
 const catalogError = ref('');
 const aiProvider = ref('OpenAI');
@@ -148,7 +159,7 @@ function select(pull: PullRequestSummary) {
   selected.value = pull;
 }
 async function analyze() {
-  if (!selected.value || reviewing.value || !canReview.value) return;
+  if (!selected.value?.mergedAt || reviewing.value || !canReview.value) return;
   const controller = new AbortController();
   reviewController = controller;
   reviewing.value = true;
@@ -294,6 +305,7 @@ onBeforeUnmount(() => {
             ><strong>{{ loadedLocation ? mergedCount : "—" }}</strong>
           </button>
         </div>
+        <MergeAudit :location="loadedLocation" :token="token.trim()" :ai="{ provider: aiProvider, classificationModel, reviewModel }" :api-key="aiApiKey" :disabled="!loadedLocation || loading || reviewing || !canReview" />
         <div class="review-layout">
           <section class="panel list-panel" :aria-busy="loading">
             <div class="section-heading">
@@ -403,7 +415,7 @@ onBeforeUnmount(() => {
               </p>
               <button
                 class="primary analyze-button"
-                :disabled="reviewing || !canReview"
+                :disabled="reviewing || !canReview || !selected.mergedAt"
                 @click="analyze"
               >
                 <span v-if="reviewing" class="spinner"></span
@@ -416,6 +428,7 @@ onBeforeUnmount(() => {
                 }}
                 <span v-if="!reviewing" aria-hidden="true">→</span>
               </button>
+              <p v-if="!selected.mergedAt" class="hint">Este PR no fue fusionado y está excluido del análisis del estudio.</p>
               <button v-if="reviewing" type="button" class="cancel-review" @click="reviewController?.abort(); reviewError = 'Revisión cancelada; puede haber resultados incompletos.'">Cancelar revisión</button>
               <ol v-if="progress.length" class="review-progress" aria-live="polite"><li v-for="(event, index) in progress" :key="index">{{ event.message }}</li></ol>
               <p v-if="reviewing" class="hint" role="status">
@@ -434,7 +447,7 @@ onBeforeUnmount(() => {
                   <h3>{{ review.status === 'Completed' ? 'Consulta completada' : 'Revisión incompleta' }}</h3>
                 </div>
                 <p>{{ review.summary }}</p>
-                <AiReviewResults v-if="review.ai" :report="review.ai" />
+                <AiReviewResults v-if="review.ai" :report="review.ai" :review-id="review.id" />
                 <template v-if="review.pullRequest">
                   <div class="diff-stats">
                     <span
@@ -466,6 +479,7 @@ onBeforeUnmount(() => {
                     <p v-else class="hint">
                       GitHub no proporcionó un diff para este archivo.
                     </p>
+                    <button v-if="file.patchTruncated" type="button" :disabled="loadingPatches.has(file.path)" @click="expandPatch(file)">Cargar el resto del parche guardado</button>
                   </details>
                 </template>
                 <h3>Hallazgos</h3>

@@ -12,6 +12,18 @@ public sealed class GitHubPullRequestClient(HttpClient httpClient) : IGitHubPull
 {
     private const int PageSize = 100;
 
+    public async Task<PullRequestRevision> GetRevisionAsync(string repositoryLocation, int pullRequestNumber,
+        CancellationToken cancellationToken, string? gitHubToken = null)
+    {
+        var repository = GitHubRepositoryLocation.Parse(repositoryLocation);
+        using var request = CreateRequest($"repos/{Uri.EscapeDataString(repository.Owner)}/{Uri.EscapeDataString(repository.Name)}/pulls/{pullRequestNumber}", gitHubToken);
+        using var response = await httpClient.SendAsync(request, cancellationToken);
+        EnsureSuccess(response, repository, pullRequestNumber);
+        var metadata = await response.Content.ReadFromJsonAsync<GitHubPullRequestResponse>(cancellationToken: cancellationToken)
+            ?? throw new ReviewProcessingException("GitHub devolvió metadatos vacíos para el PR.");
+        return new(metadata.Base.Sha, metadata.Head.Sha, metadata.Merged);
+    }
+
     public async Task<IReadOnlyCollection<PullRequestSummary>> ListAsync(
         string repositoryLocation,
         string state,
@@ -72,6 +84,8 @@ public sealed class GitHubPullRequestClient(HttpClient httpClient) : IGitHubPull
         var pullRequest = await response.Content.ReadFromJsonAsync<GitHubPullRequestResponse>(
             cancellationToken: cancellationToken)
             ?? throw new InvalidOperationException("GitHub returned an empty pull request response.");
+
+        if (!pullRequest.Merged) throw new ReviewNotMergedException();
 
         var files = await GetFilesAsync(prefix, repository, pullRequestNumber, gitHubToken, cancellationToken);
 

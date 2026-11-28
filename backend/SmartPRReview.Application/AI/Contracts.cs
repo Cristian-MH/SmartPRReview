@@ -57,6 +57,7 @@ public interface IPullRequestContextProvider
 public sealed record Skill(SkillIdentity Identity, string Instructions, string[] Extensions, string[] Markers, string[] References);
 public interface ISkillCatalog
 {
+    IReadOnlyList<SkillIdentity> Identities { get; }
     Skill Get(string id);
     IReadOnlyList<Skill> Select(ReviewContext context);
 }
@@ -80,4 +81,12 @@ public sealed class ReviewLimits
     public int MaxInput { get; set; } = 80000;
     public int MaxOutput { get; set; } = 18000;
     public int MaxSpecialists { get; set; } = 4;
+    public int ChunkCharacters { get; set; } = 20000;
+    public int MaxChunks { get; set; } = 256;
+    public int DiffContextLines { get; set; } = 3;
+    public int ClassificationFiles { get; set; } = 8;
+    public int ClassificationPatchFiles { get; set; } = 3;
+    public int ClassificationCharacters { get; set; } = 600;
+    public bool PackBlocks { get; set; } = true;
+    public decimal PackInputFraction { get; set; } = 0.85m;
 }

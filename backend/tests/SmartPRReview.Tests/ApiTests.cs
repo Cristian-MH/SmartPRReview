@@ -4,6 +4,8 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using SmartPRReview.Application.AI;
+using SmartPRReview.Application.Abstractions;
+using SmartPRReview.Infrastructure.Caching;
 using SmartPRReview.Infrastructure.AI;
 using Microsoft.Extensions.Options;
 using Xunit;
@@ -19,6 +21,10 @@ public sealed class ApiTests
         var seen = new System.Collections.Concurrent.ConcurrentBag<string?>();
         await using var app = new WebApplicationFactory<Program>().WithWebHostBuilder(builder => builder.ConfigureServices(services =>
         {
+            services.RemoveAll<IReviewStore>();
+            services.AddSingleton<IReviewStore, InMemoryReviewStore>();
+            services.RemoveAll<IGitHubPullRequestClient>();
+            services.AddSingleton<IGitHubPullRequestClient, RevisionClient>();
             var options = AiTests.OptionsFor("OpenAI").Value;
             options.Providers["OpenAI"].Enabled = false;
             options.Providers["OpenAI"].ApiKey = "";
@@ -31,7 +37,7 @@ public sealed class ApiTests
         using var client = app.CreateClient();
         await Task.WhenAll(new[] { "user-one-key", "user-two-key" }.Select(async key =>
         {
-            using var response = await client.PostAsJsonAsync(endpoint, new { provider = "GitHub", location = "https://github.com/o/r", pullRequestNumber = 32, aiApiKey = key });
+            using var response = await client.PostAsJsonAsync(endpoint, new { provider = "GitHub", location = "https://github.com/o/r", pullRequestNumber = key == "user-one-key" ? 32 : 33, aiApiKey = key });
             Assert.True(response.IsSuccessStatusCode);
             var body = await response.Content.ReadAsStringAsync();
             Assert.DoesNotContain(key, body);
@@ -41,7 +47,7 @@ public sealed class ApiTests
         Assert.Contains("user-one-key", seen);
         Assert.Contains("user-two-key", seen);
         Assert.DoesNotContain(null, seen);
-        using var missing = await client.PostAsJsonAsync(endpoint, new { provider = "GitHub", location = "https://github.com/o/r", pullRequestNumber = 32 });
+        using var missing = await client.PostAsJsonAsync(endpoint, new { provider = "GitHub", location = "https://github.com/o/r", pullRequestNumber = 34 });
         Assert.Equal(HttpStatusCode.BadRequest, missing.StatusCode);
     }
 
@@ -67,6 +73,10 @@ public sealed class ApiTests
     {
         await using var app = new WebApplicationFactory<Program>().WithWebHostBuilder(builder => builder.ConfigureServices(services =>
         {
+            services.RemoveAll<IReviewStore>();
+            services.AddSingleton<IReviewStore, InMemoryReviewStore>();
+            services.RemoveAll<IGitHubPullRequestClient>();
+            services.AddSingleton<IGitHubPullRequestClient, RevisionClient>();
             services.RemoveAll<IAiRegistry>();
             services.AddSingleton<IAiRegistry>(new AiRegistry(AiTests.OptionsFor("OpenAI"), [new PipelineTests.ScriptedClient()]));
             services.RemoveAll<IPullRequestContextProvider>(); services.AddSingleton<IPullRequestContextProvider, PipelineTests.Source>();
@@ -82,10 +92,25 @@ public sealed class ApiTests
         Assert.Equal(HttpStatusCode.OK, streamed.StatusCode);
         Assert.Equal("application/x-ndjson", streamed.Content.Headers.ContentType!.MediaType);
         var lines = (await streamed.Content.ReadAsStringAsync()).Split('\n', StringSplitOptions.RemoveEmptyEntries);
-        Assert.Contains("\"type\":\"started\"", lines[0]); Assert.Contains("\"type\":\"result\"", lines[^1]); Assert.Contains("\"category\":\"fix\"", lines[^1]);
+        Assert.Contains("\"type\":\"started\"", lines[0]); Assert.Contains("\"type\":\"result\"", lines[^1]);
+        Assert.DoesNotContain("checkpoint", lines[^1], StringComparison.OrdinalIgnoreCase);
+        var resultEvent = System.Text.Json.JsonDocument.Parse(lines[^1]);
+        var savedId = resultEvent.RootElement.GetProperty("reviewId").GetGuid();
+        Assert.Contains("\"category\":\"fix\"", await client.GetStringAsync($"/api/reviews/{savedId}/summary"));
         var ordinary = await client.PostAsJsonAsync("/api/reviews", request);
         Assert.Equal(HttpStatusCode.Created, ordinary.StatusCode);
         Assert.NotNull(ordinary.Headers.Location);
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync(ordinary.Headers.Location)).StatusCode);
+    }
+
+    internal sealed class RevisionClient : IGitHubPullRequestClient
+    {
+        public int Calls;
+        public bool IsMerged = true;
+        public string BaseSha = new('a', 40), HeadSha = new('b', 40);
+        public Task<PullRequestRevision> GetRevisionAsync(string location, int number, CancellationToken ct, string? token = null)
+        { Calls++; return Task.FromResult(new PullRequestRevision(BaseSha, HeadSha, IsMerged)); }
+        public Task<IReadOnlyCollection<SmartPRReview.Domain.Reviews.PullRequestSummary>> ListAsync(string location, string state, CancellationToken ct, string? token = null) => throw new NotSupportedException();
+        public Task<SmartPRReview.Domain.Reviews.PullRequestSnapshot> GetAsync(string location, int number, CancellationToken ct, string? token = null) => throw new NotSupportedException();
     }
 }

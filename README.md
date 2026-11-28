@@ -323,10 +323,65 @@ npm test
 
 ## Deployment and limitations
 
+### Retrospective merge audit
+
+Audits automatically save their initial state, PR inventory, each PR result and
+final state to `SmartPRResult`, including findings, metrics, provenance and usage.
+There is no export or save button. Cancelled or failed audits retain pending PRs. Install
+`backend/SmartPRReview.Infrastructure/Persistence/audit-schema.sql`, followed by
+`audit-single-state.sql` and `token-efficiency.sql`, and configure
+`ConnectionStrings__SmartPRResult` or `appsettings.Persistence.local.json`.
+See the [research data guide](docs/research-exports.md) for tables and metric definitions.
+
+After loading a repository and configuring AI, select **Analizar PR fusionados**.
+The study fetches closed PRs and includes only those with a non-null merge date,
+then excludes PRs already marked Completed in SQL. Open PRs and closed PRs without
+a merge are never analyzed. Browsing can still show all states, but individual
+analysis is disabled for unmerged PRs. Both review API endpoints enforce the same
+rule and return HTTP 422 before collecting files or calling AI for an excluded PR.
+The selected repository, credentials and models are captured when the audit starts.
+Pending or failed PRs use their own AI review budget and may incur provider charges.
+They now resume the same persisted review: context, classification, execution,
+raw model responses and completed specialist blocks survive restarts. Successful
+blocks are not resent to AI. Context is bounded and large changes split into
+smaller blocks. GitHub rate limits trigger cancellable cooldowns with heartbeats.
+Result events contain only a review ID; the browser retrieves saved data in pages,
+with separate loading for large patches and execution logs. No additional SQL
+tables or execution history are introduced by these checkpoints.
+Completed PRs are never reanalyzed, even if models or commits change. A direct
+request returns the saved result without GitHub or AI requests. Repeated batches
+update the same repository/PR records; no execution history is kept.
+
+The efficient-v3 protocol retains classification and specialist review while
+assigning each file to one specialist, trimming unchanged diff context and packing
+related changes using actual input counts. It checkpoints packing plans and
+counts, uses concise responses, and reports consumption by stage. Existing partial
+work keeps its previous protocol to avoid paying for successful stages again.
+Batch mode skips patch downloads and persists per-PR deltas. See
+[token optimization](docs/token-optimization.md) for measurements and paper fields.
+
+The summary groups merged PRs into critical errors (**No debía mergearse**),
+other blockers (high severity or a request-changes recommendation), correct
+according to the analysis, and requiring human review. A correct result requires
+a completed review, an `Approve` recommendation, passing execution and no reported
+limitations. Failed or incomplete reviews never count as correct. PRs without a
+merge are listed separately. Expand a PR to inspect findings, file/line evidence,
+reviewed commit, execution and limitations.
+
+Failures on individual PRs do not stop the remaining reviews. Cancellation preserves
+completed results and shows remaining PRs as pending. The audit is kept in browser
+memory with automatic SQL checkpoints; closing or reloading stops the batch. Saved
+audits can be queried directly in SQL Server. The UI does not reload saved audits.
+This is a retrospective assessment of PR commits, not proof that a merge was safe
+or a reconstruction of all repository conditions at the original merge time.
+
 - Serve `frontend/dist` and reverse-proxy `/api` to the backend on the same HTTPS
   origin. The Vite proxy is not included in the production bundle.
-- Reviews are stored in process memory. There is no database, persistence across
-  restarts, or shared cache between backend instances.
+- With `ConnectionStrings__SmartPRResult`, reviews and pinned GitHub content use
+  SQL Server; install `Persistence/schema.sql` first. Without it reviews use memory.
+  Audit saves require SQL Server, `Persistence/audit-schema.sql` and
+  `Persistence/audit-single-state.sql`, `Persistence/token-efficiency.sql` and
+  `Persistence/merged-only-study.sql`.
 - Requests run immediately and remain open while GitHub data is fetched. Large
   repositories and PRs can take longer; there is no background job or polling flow.
 - Only GitHub retrieval is implemented. Other provider enum values are placeholders.

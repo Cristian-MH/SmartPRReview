@@ -3,7 +3,8 @@ using SmartPRReview.Application.Reviews;
 using SmartPRReview.Infrastructure;
 
 var builder = WebApplication.CreateBuilder(args);
-builder.Configuration.AddJsonFile("appsettings.Ai.local.json", optional: true, reloadOnChange: false)
+builder.Configuration.AddJsonFile("appsettings.Persistence.local.json", optional: true, reloadOnChange: false)
+    .AddJsonFile("appsettings.Ai.local.json", optional: true, reloadOnChange: false)
     .AddEnvironmentVariables().AddCommandLine(args);
 
 builder.Logging.ClearProviders();

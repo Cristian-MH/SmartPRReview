@@ -9,6 +9,7 @@ namespace SmartPRReview.Infrastructure.AI;
 public sealed class FileSystemSkillCatalog : ISkillCatalog
 {
     private readonly Dictionary<string, Skill> skills = new(StringComparer.Ordinal);
+    public IReadOnlyList<SkillIdentity> Identities => skills.Values.Select(s => s.Identity).OrderBy(s => s.Id, StringComparer.Ordinal).ToArray();
     public FileSystemSkillCatalog() : this(Path.Combine(AppContext.BaseDirectory, "skills")) { }
     public FileSystemSkillCatalog(string root)
     {
